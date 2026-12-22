@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+import shellingham
 
 from poetry.console.commands.env.activate import EnvActivateCommand
 from poetry.console.commands.env.activate import ShellNotSupportedError
@@ -33,6 +34,7 @@ def tester(
     (
         ("dash", ".", ""),
         ("bash", "source", ""),
+        ("mksh", "source", ""),
         ("zsh", "source", ""),
         ("fish", "source", ".fish"),
         ("nu", "overlay use", ".nu"),
@@ -120,3 +122,33 @@ def test_env_activate_uses_configured_environment(
     assert not get_env.called
     line = tester.io.fetch_output().rstrip("\n")
     assert line == f"source {tmp_venv.bin_dir.as_posix()}/activate"
+
+
+def test_env_activate_falls_back_when_shell_detection_fails(
+    tmp_venv: VirtualEnv,
+    mocker: MockerFixture,
+    tester: CommandTester,
+) -> None:
+    mocker.patch(
+        "shellingham.detect_shell", side_effect=shellingham.ShellDetectionFailure
+    )
+
+    assert tester.execute() == 0
+    assert tester.io.fetch_output() == f". {tmp_venv.bin_dir.as_posix()}/activate\n"
+
+
+def test_env_activate_fails_when_activation_script_is_missing(
+    tmp_venv: VirtualEnv,
+    mocker: MockerFixture,
+    tester: CommandTester,
+) -> None:
+    mocker.patch("shellingham.detect_shell", return_value=("bash", None))
+    (tmp_venv.bin_dir / "activate").unlink()
+
+    with pytest.raises(
+        ShellNotSupportedError,
+        match="Discovered shell 'bash' doesn't have an activator in virtual environment",
+    ):
+        tester.execute()
+
+    assert tester.io.fetch_output() == ""
